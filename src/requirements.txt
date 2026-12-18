@@ -11,6 +11,7 @@ numpy==2.2.6                # Numerical operations and statistics
 scipy==1.15.3               # Statistical tests (scipy.stats)
 psutil==7.0.0               # System resource monitoring
 python-dotenv==1.1.0        # Environment variable management
+edge-tts>=7.0,<8            # Online speech synthesis
 
 # ============================================================================
 # Manim Animation Framework (Core)

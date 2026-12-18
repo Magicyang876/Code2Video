@@ -1,4 +1,5 @@
 import re
+import os
 import argparse
 import json
 import time
@@ -8,12 +9,16 @@ from typing import List, Dict, Any, Optional, Tuple, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed, ThreadPoolExecutor
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from gpt_request import *
 from prompts import *
 from utils import *
 from scope_refine import *
 from external_assets import process_storyboard_with_assets
+from narration import prepare_narration, add_narration
 
 
 @dataclass
@@ -295,13 +300,19 @@ class TeachingVideoAgent:
     def generate_section_code(self, section: Section, attempt: int = 1, feedback_improvements=None) -> str:
         """Generate Manim code for a single section"""
         code_file = self.output_dir / f"{section.id}.py"
+        manifest = (self.output_dir / f"{section.id}_narration" / "timing.json").resolve()
+        section_base_class = base_class.replace("narration_path = None", f"narration_path = {str(manifest)!r}")
 
         if attempt == 1 and code_file.exists() and not feedback_improvements:
             print(f"📂 Found existing code for {section.id}, reading...")
             with open(code_file, "r", encoding="utf-8") as f:
                 code = f.read()
-                self.section_codes[section.id] = code
-                return code
+                if "self.narrate(" in code:
+                    code = replace_base_class(code, section_base_class)
+                    code_file.write_text(code, encoding="utf-8")
+                    self.section_codes[section.id] = code
+                    return code
+                print(f"⚠️ {section.id} cached code has no narration markers; regenerating")
         # print(f"💻 Generating Manim code for {section.id} (attempt {attempt}/{self.max_regenerate_tries})...")
         regenerate_note = ""
         if attempt > 1:
@@ -325,7 +336,7 @@ class TeachingVideoAgent:
                 )
 
         else:
-            code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=base_class)
+            code_gen_prompt = get_prompt3_code(regenerate_note=regenerate_note, section=section, base_class=section_base_class)
 
         response = self._request_api_and_track_tokens(code_gen_prompt, max_tokens=self.max_code_token_length)
         if response is None:
@@ -345,7 +356,7 @@ class TeachingVideoAgent:
             code = code.split("```")[1].strip()
 
         # Replace base class
-        code = replace_base_class(code, base_class)
+        code = replace_base_class(code, section_base_class)
 
         with open(code_file, "w", encoding="utf-8") as f:
             f.write(code)
@@ -364,14 +375,14 @@ class TeachingVideoAgent:
             try:
                 scene_name = f"{section_id.title().replace('_', '')}Scene"
                 code_file = f"{section_id}.py"
-                cmd = ["manim", "-ql", str(code_file), scene_name]
+                cmd = ["manim", "-qh", str(code_file), scene_name]
 
-                result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.output_dir, timeout=180)
+                result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.output_dir, timeout=900)
 
                 if result.returncode == 0:
                     video_patterns = [
-                        self.output_dir / "media" / "videos" / f"{code_file.replace('.py', '')}" / "480p15" / f"{scene_name}.mp4",
-                        self.output_dir / "media" / "videos" / "480p15" / f"{scene_name}.mp4",
+                        self.output_dir / "media" / "videos" / f"{code_file.replace('.py', '')}" / "1080p60" / f"{scene_name}.mp4",
+                        self.output_dir / "media" / "videos" / "1080p60" / f"{scene_name}.mp4",
                     ]
 
                     for video_path in video_patterns:
@@ -585,12 +596,20 @@ class TeachingVideoAgent:
             section, agent_class, kwargs = section_data
             section_id = section.id
             agent = agent_class(**kwargs)
+            agent.generate_section_code(section)
+            manifest_path = agent.output_dir / f"{section.id}_narration" / "timing.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest.pop("starts", None)
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             success = agent.render_section(section)
             video_path = agent.section_videos.get(section.id) if success else None
+            if video_path:
+                video_path = add_narration(video_path, manifest_path)
             return section_id, success, video_path
 
         except Exception as e:
-            print(f"❌ {self.learning_topic} {section_id} render process exception: {str(e)}")
+            detail = e.stderr if isinstance(e, subprocess.CalledProcessError) else str(e)
+            print(f"❌ {self.learning_topic} {section_id} render process exception: {detail}")
             return section_id, False, None
 
     def render_all_sections(self, max_workers: int = 6) -> Dict[str, str]:
@@ -679,8 +698,8 @@ class TeachingVideoAgent:
 
         video_list_file = self.output_dir / "video_list.txt"
         with open(video_list_file, "w", encoding="utf-8") as f:
-            for section_id in sorted(self.section_videos.keys()):
-                video_path = self.section_videos[section_id].replace(f"{self.output_dir}/", "")
+            for section in self.sections:
+                video_path = self.section_videos[section.id].replace(f"{self.output_dir}/", "")
                 f.write(f"file '{video_path}'\n")
 
         # ffmpeg
@@ -705,8 +724,12 @@ class TeachingVideoAgent:
         try:
             self.generate_outline()
             self.generate_storyboard()
+            for section in self.sections:
+                prepare_narration(section, self.output_dir, os.getenv("EDGE_TTS_VOICE") or None)
             self.generate_codes()
             self.render_all_sections()
+            if len(self.section_videos) != len(self.sections):
+                raise RuntimeError("Some sections failed to render or narrate; refusing to merge an incomplete video")
             final_video = self.merge_videos()
             if final_video:
                 print(f"🎉 Video generated success: {final_video}")
@@ -865,7 +888,7 @@ if __name__ == "__main__":
     args = build_and_parse_args()
 
     api, folder_name = get_api_and_output(args.API)
-    folder = Path(__file__).resolve().parent / "CASES" / f"{args.folder_prefix}_{folder_name}"
+    folder = Path(__file__).resolve().parent.parent / "CASES" / f"{args.folder_prefix}_{folder_name}"
 
     _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
     with _CFG_PATH.open("r", encoding="utf-8") as _f:
@@ -882,7 +905,7 @@ if __name__ == "__main__":
         knowledge_points = [args.knowledge_point]
         args.parallel_group_num = 1
     elif args.knowledge_file:
-        with open(Path(__file__).resolve().parent / "json_files" / args.knowledge_file, "r", encoding="utf-8") as f:
+        with open(Path(__file__).resolve().parent.parent / "json_files" / args.knowledge_file, "r", encoding="utf-8") as f:
             knowledge_points = json.load(f)
             if args.max_concepts is not None:
                 knowledge_points = knowledge_points[: args.max_concepts]

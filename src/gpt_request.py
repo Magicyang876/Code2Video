@@ -7,7 +7,9 @@ from openai import OpenAI
 import time
 import json
 import pathlib
+from dotenv import load_dotenv
 
+load_dotenv(pathlib.Path(__file__).with_name(".env"))
 
 # Read and cache once
 _CFG_PATH = pathlib.Path(__file__).with_name("api_config.json")
@@ -920,15 +922,10 @@ def request_gpt41_token(prompt, log_id=None, max_tokens=1000, max_retries=3):
         dict: The model's response
     """
     base_url = cfg("gpt41", "base_url")
-    api_version = cfg("gpt41", "api_version")
     ak = cfg("gpt41", "api_key")
     model_name = cfg("gpt41", "model")
 
-    client = openai.AzureOpenAI(
-        azure_endpoint=base_url,
-        api_version=api_version,
-        api_key=ak,
-    )
+    client = OpenAI(base_url=base_url, api_key=ak)
 
     if log_id is None:
         log_id = generate_log_id()

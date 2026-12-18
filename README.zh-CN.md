@@ -98,6 +98,12 @@ pip install -r requirements.txt
 * **视觉素材 API**:
   * 为丰富视频内容，请从 [IconFinder](https://www.iconfinder.com/account/applications) 获取并设置 `ICONFINDER_API_KEY`。
 
+### 自动配音
+
+默认使用 Edge TTS 按每条讲解生成配音，FFmpeg 将语音与对应动画合成；需要联网以及系统安装 `ffmpeg` 和 `ffprobe`。默认音色为 `en-US-EmmaMultilingualNeural`（Emma，多语言）。可设置环境变量 `EDGE_TTS_VOICE` 指定音色（例如 `export EDGE_TTS_VOICE=zh-CN-YunxiNeural`）。已有的不含配音标记的分镜代码会重新生成；配音或渲染失败时不会输出不完整成片。
+
+测试：`python src/test_narration.py --online`（`--online` 还会测试 Edge TTS 联网）。
+
 ### 3. 运行智能体
 
 提供了两种 Shell 脚本，用于不同的生成模式：

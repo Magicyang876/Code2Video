@@ -11,6 +11,8 @@ Please generate a high-quality Manim class based on the following teaching scrip
 - Use the provided TeachingScene base class without modification.
 - Each lecture line must have a matching color with its corresponding animation elements.
 - Apply ONLY color changes to lecture lines - no scaling, translation, or Transform animations.
+- Use LXGW WenKai for all Text labels; do not override the default font.
+- Call self.narrate(0), self.narrate(1), ... exactly once in order, immediately before the corresponding lecture line's animation. Call all of them, even for simple lines. Do not override tear_down or narrate.
 
 2. Visual Anchor System (MANDATORY):
 - Use 6x6 grid system (A1-F6) for precise positioning.
@@ -53,9 +55,11 @@ class {section.id.title().replace('_', '')}Scene(TeachingScene):
         
         # rest of animation code
         # === Animation for Lecture Line 1 ===
+        self.narrate(0)
         ...
 
         # === Animation for Lecture Line 2 ===
+        self.narrate(1)
         ...
 ```
 

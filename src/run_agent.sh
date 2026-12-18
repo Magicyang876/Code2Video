@@ -24,7 +24,7 @@ MAX_CONCEPTS=-1
 exec "$PY" "$ENTRY" \
   --API "$API" \
   --folder_prefix "$FOLDER_PREFIX" \
-  --use_feedback \
+  --no_feedback \
   --use_assets \
   --max_code_token_length "$MAX_CODE_TOKEN_LENGTH" \
   --max_fix_bug_tries "$MAX_FIX_BUG_TRIES" \

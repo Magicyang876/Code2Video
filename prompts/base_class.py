@@ -1,7 +1,14 @@
 base_class = """
 class TeachingScene(Scene):
+    narration_path = None
+
     def setup_layout(self, title_text, lecture_lines):
+        import json
+        from pathlib import Path
+        self._narration = json.loads(Path(self.narration_path).read_text(encoding="utf-8"))
+        self._narration_starts = []
         # BASE
+        Text.set_default(font="LXGW WenKai")
         self.camera.background_color = "#000000"
         self.title = Text(title_text, font_size=28, color=WHITE).to_edge(UP)
         self.add(self.title)
@@ -22,6 +29,27 @@ class TeachingScene(Scene):
                 x = 0.5 + j * 1
                 y = 2.2 - i * 1
                 self.grid[f"{row}{col}"] = np.array([x, y, 0])
+
+    def narrate(self, index):
+        if index != len(self._narration_starts) or index >= len(self._narration["durations"]):
+            raise ValueError("Narration indices must be consecutive and start at zero")
+        if index:
+            remaining = self._narration_starts[-1] + self._narration["durations"][index - 1] - self.time
+            if remaining > 0:
+                self.wait(max(remaining, 1 / self.camera.frame_rate))
+        self._narration_starts.append(self.time)
+
+    def tear_down(self):
+        import json
+        from pathlib import Path
+        if len(self._narration_starts) != len(self._narration["durations"]):
+            raise ValueError("Each lecture line must have one narrate(index) call")
+        remaining = self._narration_starts[-1] + self._narration["durations"][-1] - self.time
+        if remaining > 0:
+            self.wait(max(remaining, 1 / self.camera.frame_rate))
+        self._narration["starts"] = self._narration_starts
+        Path(self.narration_path).write_text(json.dumps(self._narration), encoding="utf-8")
+        super().tear_down()
 
     def place_at_grid(self, mobject, grid_pos, scale_factor=1.0):
         mobject.scale(scale_factor)
